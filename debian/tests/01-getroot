@@ -96,5 +96,21 @@ for string in "[sudo] password for ${ACCTB}" "${ACCTB} is not in the sudoers fil
   fi
 done
 
-printf "test series sucessful, exit 0\n"
+printf "========= test %s\.4: account group member, empty sudo environment\n" "${TESTNR}"
+rm -f "${HOMEDIRA}/std*"
+RET=0
+printf "trying %s with empty sudo environment\n" "${ACCTA}"
+su - "${ACCTA}" -c "ASUSER_EMPTY_ENV=1 ${COMMONDIR}/asuser ${PASSWD}" || RET=$?
+printf "%s with empty sudo environment, return value %s\n" "${ACCTA}" "${RET}"
+if [ "$(cat ${HOMEDIRA}/stdout)" != "0" ]; then
+  echo >&2 "id -u did not give 0"
+  printf >&2 "stdout:\n"
+  cat >&2 "${HOMEDIRA}/stdout"
+  printf >&2 "stderr:\n"
+  cat >&2 "${HOMEDIRA}/stderr"
+  printf >&2 "exit code %s\n" "${RET}"
+  exit 1
+fi
+
+printf "test series successful, exit 0\n"
 exit 0
