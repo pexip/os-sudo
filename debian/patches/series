@@ -11,5 +11,14 @@ amd64-ibt.diff
 0011-sudo-ignore-user-specified-TZ-environment-variable.patch
 0012-Remove-TZ-from-sudo-s-working-environment-without-mo.patch
 0013-Copy-envp-submit_envp-instead-of-replacing-the-envir.patch
+0014-os_init_common-always-copy-envp-even-when-it-is-empt.patch
+0015-sudoedit-prepend-current-working-directory-for-relat.patch
+0016-sudoedit-perform-relative-file-name-expansion-before.patch
+0017-apply-out-of-tree-upstream-patch-that-will-reject-.-.patch
+0018-add-upstream-patch-to-fix-CVE-2026-149763.patch
+0019-upstream-patch-sudo_logsrvd-Don-t-set-closure-evlog-.patch
+0020-sudo_sss_getdefs-Only-treat-ENOENT-and-ECONNREFUSED-.patch
+0021-An-error-from-a-sudoers-backend-s-getdefs-function-i.patch
+0022-Prevent-potential-double-free-in-DSO-based-intercept.patch
 
 pexip-openssl3.patch

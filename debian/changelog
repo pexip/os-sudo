@@ -1,3 +1,35 @@
+sudo (1.9.16p2-3+deb13u8) trixie-security; urgency=medium
+
+  * add upstream patch fixing CVE-2026-155025
+  * this is the first version to actually reach the archive with
+    the fixes for
+    * CVE-2026-149763
+    * CVE-2026-150135
+    * CVE-2026-155918
+    * the sudoedit .. vulnerability fix that doesn't have a CVE number
+
+ -- Marc Haber <mh+debian-packages@zugschlus.de>  Mon, 21 Dec 2026 13:24:42 +0100
+
+sudo (1.9.16p2-3+deb13u7) trixie-security; urgency=medium
+
+  * add upstream patches to stop sudoedit with ..
+    Thanks to Todd C. Miller
+  * add upstream patch to fix CVE-2026-149763.
+    Thanks to Todd C. Miller
+  * apply upstream patch to fix CVE-2026-150135
+    Thanks to Todd C. Miller
+  * apply upstream patch addressing CVE-2026-155918
+
+ -- Marc Haber <mh+debian-packages@zugschlus.de>  Sat, 19 Dec 2026 14:19:17 +0100
+
+sudo (1.9.16p2-3+deb13u6) trixie; urgency=medium
+
+  * add autopkgtest to test sudo with empty environment
+  * add upstream patch: always copy envp, even when it is empty.
+    Thanks to Michael Kriese (Closes: #1154725)
+
+ -- Marc Haber <mh+debian-packages@zugschlus.de>  Wed, 25 Nov 2026 07:26:49 +0100
+
 sudo (1.9.16p2-3+pexip25u5+deb13u5) pexip-trixie; urgency=medium
 
   * New upstream release with security fix
