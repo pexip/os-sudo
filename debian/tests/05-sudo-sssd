@@ -1,0 +1,206 @@
+#!/bin/sh
+# sudo rules served by sssd from LDAP, and local sudoers with sssd down.
+# Reuses the LDAP accounts from debian/tests/04/ldif.
+
+set -e
+
+PATH="/bin:/usr/bin:/sbin:/usr/sbin"
+BASEDIR="$(pwd)/debian/tests"
+ASUSER="${BASEDIR}/common/asuser"
+LDIF04="${BASEDIR}/04/ldif"
+SCHEMA="$(pwd)/docs/schema.OpenLDAP"
+PASSWD="test0423456"      # matches userPassword in 04/ldif/testuser*.ldif
+LDAPA="testuser1"         # rule in LDAP
+LDAPB="testuser2"         # no rule
+LOCALA="local05a"         # rule in local sudoers
+LOCALB="local05b"         # no rule
+LOCALSUDOERS="/etc/sudoers.d/local05"
+BIND="-x -H ldapi:/// -D cn=admin,dc=example,dc=com -w ldappw"
+
+cleanup() {
+  kill $(pidof slapd) $(pidof sssd) $(pidof socat) 2>/dev/null || true
+  [ -S /dev/log ] && [ -n "${FAKELOG}" ] && rm -f /dev/log
+  rm -f "${LOCALSUDOERS}"
+  userdel -r "${LOCALA}" >/dev/null 2>&1 || true
+  userdel -r "${LOCALB}" >/dev/null 2>&1 || true
+}
+FAKELOG=""
+# use a copy shipped in debian/tests/helper if present (trixie), else the package
+if [ -r "${BASEDIR}/helper/fixtures.sh" ]; then
+  FX_LIBDIR="${BASEDIR}/helper"
+fi
+: "${FX_LIBDIR:=/usr/share/autopkgtest-helper}"
+. "${FX_LIBDIR}/fixtures.sh"
+fx_load tls
+trap 'exit 1' QUIT ABRT PIPE
+
+die() {
+  printf >&2 "%s\n" "$*"
+  exit 1
+}
+
+# wait_for "description" command...
+wait_for() {
+  desc="$1"
+  shift
+  tries=0
+  until "$@" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ "${tries}" -le 30 ] || die "timeout waiting for ${desc}"
+    sleep 1
+  done
+}
+
+sssd_gone() { ! pgrep -x 'sssd|sssd_.*'; }
+rule_visible() { sudo -l -U "${LDAPA}" | grep -q 'may run the following'; }
+
+stop_sssd() {
+  kill $(pidof sssd) 2>/dev/null || true
+  wait_for "sssd to exit" sssd_gone
+}
+
+# run_case number user root|refused description
+run_case() {
+  printf "========= test 05.%s: %s\n" "$1" "$4"
+  home="/home/$2"
+  rm -f "${home}/stdout" "${home}/stderr"
+  ret=0
+  timeout --foreground 120 su - "$2" -c "${ASUSER} ${PASSWD}" || ret=$?
+  ok=yes
+  [ "${ret}" != 124 ] || ok=no
+  if [ "$3" = root ]; then
+    [ "$(cat "${home}/stdout")" = 0 ] || ok=no
+  else
+    [ "$(cat "${home}/stdout")" != 0 ] || ok=no
+    grep -Eq "$2 is not (in the sudoers file|allowed to run sudo on)" "${home}/stderr" || ok=no
+  fi
+  if [ "${ok}" = no ]; then
+    tail -n +1 "${home}/stdout" "${home}/stderr" >&2 || true
+    die "test 05.$1 failed, expected $3, exit code ${ret}"
+  fi
+}
+
+[ -r "${SCHEMA}" ] || die "${SCHEMA} not found"
+# configure sudo to use sssd; the original file is restored at teardown
+fx_backup /etc/nsswitch.conf
+sed -i '/^sudoers:/d' /etc/nsswitch.conf
+echo 'sudoers: files sss' >> /etc/nsswitch.conf
+
+# leftovers from earlier tests on the same testbed must not grant anything
+kill $(pidof slapd) 2>/dev/null || true
+stop_sssd
+rm -f /etc/sudoers.d/ldapsudoers
+rm -rf /var/lib/ldap/* /var/lib/sss/db/* /var/lib/sss/mc/*
+
+if ! [ -S /dev/log ]; then
+  rm -f /dev/log
+  socat -u UNIX-RECV:/dev/log,mode=666 STDOUT >/dev/null 2>&1 &
+  FAKELOG=yes
+fi
+
+printf "create certificate ...\n"
+mkdir -p /etc/ldap /etc/sssd /run/slapd /var/run/slapd
+fx_cert --server --owner openldap \
+  --cert-out /etc/ldap/server_cert.pem \
+  --key-out /etc/ldap/server_key.pem \
+  --ca-out /etc/ldap/ca_cert.pem \
+  slapd
+# registered after fx_cert: daemons stop before the certificates are removed
+fx_defer cleanup
+chown openldap:openldap /run/slapd /var/run/slapd /var/lib/ldap
+
+cp "${SCHEMA}" /etc/ldap/schema/sudo-test.schema
+cat > /etc/ldap/slapd-test05.conf <<CONF
+modulepath /usr/lib/ldap
+moduleload back_mdb
+include /etc/ldap/schema/core.schema
+include /etc/ldap/schema/cosine.schema
+include /etc/ldap/schema/nis.schema
+include /etc/ldap/schema/inetorgperson.schema
+include /etc/ldap/schema/sudo-test.schema
+TLSCertificateFile /etc/ldap/server_cert.pem
+TLSCertificateKeyFile /etc/ldap/server_key.pem
+TLSCACertificateFile /etc/ldap/ca_cert.pem
+database mdb
+maxsize 1073741824
+directory /var/lib/ldap
+suffix "dc=example,dc=com"
+rootdn "cn=admin,dc=example,dc=com"
+rootpw ldappw
+CONF
+
+printf "start slapd ...\n"
+slapd -f /etc/ldap/slapd-test05.conf -h "ldaps://[::1]:1636/ ldapi:///" -g openldap -u openldap
+wait_for "slapd" ldapwhoami ${BIND}
+
+printf "load LDAP data ...\n"
+ldapadd ${BIND} -f "${LDIF04}/sss-ous.ldif"
+ldapadd ${BIND} -f "${LDIF04}/${LDAPA}.ldif"
+ldapadd ${BIND} -f "${LDIF04}/${LDAPB}.ldif"
+ldapadd ${BIND} <<LDIF
+dn: ou=SUDOers,dc=example,dc=com
+objectClass: organizationalUnit
+ou: SUDOers
+
+dn: cn=${LDAPA},ou=SUDOers,dc=example,dc=com
+objectClass: sudoRole
+cn: ${LDAPA}
+sudoUser: ${LDAPA}
+sudoHost: ALL
+sudoRunAsUser: ALL
+sudoCommand: ALL
+LDIF
+
+cat > /etc/sssd/sssd.conf <<CONF
+[sssd]
+domains = example.com
+services = nss, pam, sudo
+debug_level = 0x01ff
+
+[domain/example.com]
+id_provider = ldap
+auth_provider = ldap
+sudo_provider = ldap
+ldap_uri = ldaps://[::1]:1636/
+ldap_search_base = dc=example,dc=com
+ldap_sudo_search_base = ou=SUDOers,dc=example,dc=com
+ldap_tls_cacert = /etc/ldap/ca_cert.pem
+ldap_tls_reqcert = demand
+ldap_default_bind_dn = cn=admin,dc=example,dc=com
+ldap_default_authtok_type = password
+ldap_default_authtok = ldappw
+CONF
+chown root:root /etc/sssd/sssd.conf
+chmod 600 /etc/sssd/sssd.conf
+
+printf "start sssd ...\n"
+sssd --logger=files -D
+for user in "${LDAPA}" "${LDAPB}"; do
+  wait_for "${user}" getent passwd "${user}"
+  mkdir -p "/home/${user}"
+  chown "${user}:" "/home/${user}"
+done
+wait_for "sudo rule from sssd" rule_visible
+
+printf "add local users ...\n"
+for user in "${LOCALA}" "${LOCALB}"; do
+  useradd --create-home --user-group --shell /bin/sh "${user}"
+  # set the hash directly: chpasswd runs PAM password quality checks,
+  # which may write to stderr
+  usermod --password "$(openssl passwd -6 "${PASSWD}")" "${user}"
+done
+printf "%s ALL=(ALL:ALL) ALL\n" "${LOCALA}" > "${LOCALSUDOERS}"
+chmod 440 "${LOCALSUDOERS}"
+visudo -c -f "${LOCALSUDOERS}"
+
+run_case 1 "${LDAPA}" root    "sssd up, rule in LDAP"
+run_case 2 "${LDAPB}" refused "sssd up, no rule"
+run_case 3 "${LOCALA}" root   "sssd up, rule in local sudoers"
+
+stop_sssd
+
+run_case 4 "${LOCALA}" root    "sssd down, rule in local sudoers"
+run_case 5 "${LOCALB}" refused "sssd down, no rule"
+
+sssd_gone || die "sssd came back, results are meaningless"
+printf "test series successful, exit 0\n"

@@ -1,0 +1,61 @@
+From: "Todd C. Miller" <Todd.Miller@sudo.ws>
+Date: Tue, 22 Dec 2026 16:28:04 -0700
+Subject: Work around an incompatibility introduced in libsss_sudo.so
+
+In SSSD commit 8f58e22ac56e, the return value of sss_sudo_send_recv_generic
+was changed on error.  Previously it returned the errno value, now
+it returns the result of sss_sudo_make_request(), which is an enum,
+and sets the errno value in the result pointer (sss_error).  This
+is backwards compared to the other sudo sss functions.
+
+We now check for a return value of SSS_STATUS_UNAVAIL (1) in
+sudo_sss_getdefs() and set rc based on sss_error in that case.  Note
+that a value of 1 is _also_ EPERM so there is the possibility of a
+return value collision, though unlikely.
+
+Based on a diff from Marc Haber.
+---
+ plugins/sudoers/sssd.c | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/plugins/sudoers/sssd.c b/plugins/sudoers/sssd.c
+index 435ce2e..a1d4075 100644
+--- a/plugins/sudoers/sssd.c
++++ b/plugins/sudoers/sssd.c
+@@ -44,6 +44,11 @@
+ #include <sudo_ldap.h>
+ #include <sudo_dso.h>
+ 
++/*
++ * The SSS_STATUS_UNAVAIL enum value is not directly available to us.
++ */
++#define SUDO_SSS_STATUS_UNAVAIL	1
++
+ /* SSSD <--> SUDO interface - do not change */
+ struct sss_sudo_attr {
+     char *name;
+@@ -739,7 +744,7 @@ sudo_sss_getdefs(struct sudoers_context *ctx, const struct sudo_nss *nss)
+     struct sudo_sss_handle *handle = nss->handle;
+     struct sss_sudo_result *sss_result = NULL;
+     static bool cached;
+-    uint32_t sss_error;
++    uint32_t sss_error = 0;
+     unsigned int i;
+     int rc;
+     debug_decl(sudo_sss_getdefs, SUDOERS_DEBUG_SSSD);
+@@ -759,6 +764,15 @@ sudo_sss_getdefs(struct sudoers_context *ctx, const struct sudo_nss *nss)
+     /* NOTE: these are global defaults, user-ID and name are not used. */
+     rc = handle->fn_send_recv_defaults(ctx->user.pw->pw_uid,
+ 	ctx->user.pw->pw_name, &sss_error, &handle->domainname, &sss_result);
++    if (rc == SUDO_SSS_STATUS_UNAVAIL && sss_error != 0) {
++	/*
++	 * In SSSD commit 8f58e22ac56e, the return value was changed
++	 * from errno to SSS_STATUS_UNAVAIL (1, which is also EPERM).
++	 * The errno value is now stored in sss_error instead.
++	 * Work around this bug in libsss-sudo.
++	 */
++	rc = sss_error;
++    }
+     switch (rc) {
+     case 0:
+ 	break;
